@@ -1,0 +1,419 @@
+image_size: 600 # canvas size
+path_svg: ~  # if you want to load a svg file and train from it
+color_init: 'rand' # if skip_live=True, then use color_init to init target_img
+style: "ink" # "iconography", "pixelart", "low-poly", "painting", "sketch", "ink"
+
+# stable diffusion in SIVE stage
+sive_model_cfg:
+  model_id: ${oc.env:GLYPHTUNE_MODEL,./checkpoints/sd21b}
+  ldm_speed_up: False
+  enable_xformers: False
+  gradient_checkpoint: False
+  cpu_offload: True
+  num_inference_steps: 100
+  guidance_scale: 7.5 # sdxl default 5.0
+  lora_path: ~
+
+# lr and optim
+sive_stage_optim:
+  point: 1 # control points
+  width: 0.1 # stroke width
+  color: 0.01 # fill color and stroke color
+  bg: 0.01 # bg in render_warp
+  optim:
+    name: 'adam'
+    betas: [ 0.9, 0.9 ]
+    eps: 1e-6
+  schedule:
+    name: 'linear'
+    keep_ratio: 0.2
+    decay_ratio: 0.4
+
+# SIVE rendering
+sive:
+  attn_cfg: # init content via attn
+    cross_attn_res: 16
+    self_attn_res: 32
+    max_com: 20
+    mean_comp: False
+    comp_idx: 0
+    attn_coeff: 1.0 # attn fusion, w * cross-attn + (1-w) * self-attn
+  mask_tau: 0.3 # the threshold used to convert the attention map into a mask
+  bg:
+    style: "ink" # 'iconography' ,"pixelart", "sketch", 'painting', 'ink'
+    num_iter: 50
+    num_paths: 256
+    path_schedule: 'repeat' # 'repeat', 'list'
+    schedule_each: 128
+    width: 6 # ink stroke width (比sketch粗)
+    num_segments: 4
+    segment_init: 'circle' # 'random'
+    radius: 8
+    coord_init: 'random' # 'sparse', 'random', 'naive'. place the first control point
+    grid: 20
+    # optim
+    lr_schedule: True
+    optim_bg: False # train background
+    use_attn_init: True
+    softmax_tau: 0.3 # temperature of softmax
+    # loss
+    use_distance_weighted_loss: False
+    xing_loss_weight: 0.001
+  fg:
+    style: "ink" # 'iconography' ,"pixelart", "sketch", 'painting', 'ink'
+    num_iter: 50
+    num_paths: 256 # number of strokes
+    path_schedule: 'repeat' # 'repeat', 'list'
+    schedule_each: 128
+    width: 6 # ink stroke width (比sketch粗)
+    num_segments: 4
+    segment_init: 'circle' # 'random'
+    radius: 5
+    coord_init: 'random' # 'random', 'naive', place the first control point
+    grid: 20
+    # optim
+    lr_schedule: False
+    optim_bg: False # train background
+    use_attn_init: True
+    softmax_tau: 0.3 # temperature of softmax
+    # loss
+    use_distance_weighted_loss: False
+    xing_loss_weight: 0.01
+  tog: # for refinement
+    reinit: False # if False, use fg params to init content
+    num_iter: 10
+
+# VPSD primitives
+num_paths: 256 # number of strokes (ink风格用较少的粗笔画)
+trainable_bg: False # set the background to be trainable
+width: 4 # stroke width (ink风格用粗线条)
+num_segments: 4
+segment_init: 'circle' # 'random'
+radius: 4
+is_closed: True # 是否使用闭合曲线（True=闭合圆形+描边，False=开放曲线）
+coord_init: 'random' # 'random', 'naive', 'sparse', 'mask' place the first control point
+grid: 50 # divide the canvas into n grids
+
+# 掩码形状约束初始化配置 (新增)
+# 使用方法: 设置 use=True 并提供 mask_path
+# 效果: 所有路径控制点只在掩码形状内部采样，生成的SVG整体呈现掩码形状
+mask_init:
+  use: False  # 是否启用掩码初始化
+  mask_path: ~  # 掩码图像路径 (png/jpg, 黑色区域为形状)
+  invert: False  # 如果形状是白色，设为True
+  method: 'mask'  # 初始化方法: 'mask'(传统), 'hierarchical'(分层渐进，推荐用于中文), 'topology'(SVG拓扑初始化)
+  sample_method: 'center'  # 采样方法: 'uniform'均匀, 'edge'边缘优先, 'center'中心优先, 'grid'网格
+  edge_weight: 0.3  # 边缘采样权重 (0-1)，越高越倾向于边缘
+  # ========== 分层渐进初始化配置 (method='hierarchical'时有效) ==========
+  hierarchical:
+    skeleton_ratio: 0.65  # 骨架层采样点比例（沿笔画中心线）
+    body_ratio: 0.35      # 主体层采样点比例（骨架周围填充）
+    region_info_path: ~   # region_info.json路径（包含medians），为空则自动从stroke_select推断
+  # ========== SVG拓扑初始化配置 (method='topology'时有效) ==========
+  topology:
+    character: ~  # 汉字字符，如 "射"。若为空则从stroke_select.character推断
+    stroke_indices: ~  # 笔画索引列表(1-based)，如 [1,2]。若为空则从stroke_select推断
+    max_segments: ~  # 每个笔画最大贝塞尔段数，null=保留全部
+    hanzi_data_path: ~  # graphics.txt路径，null=自动查找
+  # ========== 可选：从"笔画拆分"输出中自动合成mask ==========
+  # 用法（示例）：
+  #   python svgdreamer.py x=ink prompt="水墨画" skip_sive=True \
+  #     x.mask_init.use=True x.mask_init.stroke_select.use=True \
+  #     x.mask_init.stroke_select.strokes_dir="./masks/ink_strokes" \
+  #     x.mask_init.stroke_select.strokes="1,2"
+  stroke_select:
+    use: False
+    strokes_dir: ~  # stroke_splitter.py 输出目录，包含 region_stroke_*.png + region_info.json
+    strokes: ~  # 选择的笔画序号(1-based)，如 "1,2" 或 "1-3,6"；若留空且 auto_select.use=True 则自动计算
+    output_path: ~  # 若为空，将输出到当前实验目录下的 "selected_strokes_mask.png"
+    auto_select:
+      use: False
+      method: "clip"    # 'clip' 或 'diffusion_attn'
+      top_k: 1
+      device: "auto"
+      model_id: ~
+      noise_timestep: 500
+      attn_res: 16
+      save_attn_map: ~
+    # ========== 仅用于显示：叠加"完整字形mask"到日志图片上 ==========
+    # 目的：比如只生成"羊角(1,2)"但希望预览图里能看到整个"羊"的轮廓/形状参照
+    display:
+      use: True
+      full_mask_path: ~  # 可选：完整字形mask路径；为空则在 strokes_dir 里自动找 "*_full.png"
+      mode: "fill"  # "outline" 或 "fill"
+      alpha: 0.35  # 叠加强度
+      color: [0, 0, 0]  # 叠加颜色（RGB，0-255）
+      save_mode: "replace"  # "sidecar": 另存；"replace": 覆盖原iter图
+      suffix: "_fullmask"  # sidecar模式下的文件后缀
+    # ========== 【创新点】负空间骨架排斥配置 ==========
+    # 用于解决"拓扑合并"问题：选择不连通的多个笔画时，防止扩散模型在笔画间隙填充纹理
+    # 例如"柜"字选择第6、7笔（两条平行横线），确保它们之间的间隙保持干净
+    negative_space_repulsion:
+      use: False  # 是否启用负空间排斥（仅在选择多个不连通笔画时需要）
+      weight: 30.0  # 排斥loss权重（建议20-100，越大间隙越干净，但可能影响风格化效果）
+      gap_dilation_kernel: 5  # 已弃用，保留接口兼容性
+      skeleton_weight_decay: 0.05  # 骨架权重衰减率（0.03-0.1，越小骨架附近排斥越强，默认0.05）
+      boundary_buffer: 3  # 边界缓冲区（像素），笔画边缘附近不施加排斥，避免误伤
+      skeleton_penalty_multiplier: 3.0  # 骨架惩罚倍数（2.0-5.0，越大骨架附近排斥越强，默认3.0）
+      quadratic_penalty_weight: 1.0  # 平方惩罚权重（0.5-2.0，越大对大面积污染惩罚越强，默认1.0）
+      exponential_penalty_weight: 1.0  # 指数惩罚权重（0.0-2.0，对任何占据都施加指数级惩罚，默认1.0，极强）
+      hard_threshold: 0.3  # 硬阈值（0.0-1.0，超过此占据度的区域施加10倍惩罚，默认0.3）
+      min_gap_distance: 3  # 最小间隙距离（像素），距离笔画3px以上才算间隙
+      max_gap_distance: 40  # 最大间隙距离（像素），距离笔画40px以内才算间隙
+      visualize: True  # 是否保存间隙分析可视化图（调试用）
+
+# 掩码形状约束Loss配置 (新增)
+# 用于在VPSD优化过程中约束生成的SVG形状与输入mask保持接近
+# 解决问题：初始点在mask上生成后，随着优化进行形状会偏离mask
+# 
+# 双重约束策略（推荐同时启用）：
+#   1. 控制点位置约束（微观）：确保控制点在mask内
+#   2. 形状loss（宏观）：确保渲染后的整体形状与mask相似
+mask_shape_loss:
+  use: True  # 是否启用形状约束Loss
+  mask_path: ~  # 掩码图像路径，如果为空则使用mask_init的mask_path
+
+  # ========== Medians 精确骨架引导 Loss（创新：使用真实书写路径，而非从mask提取骨架） ==========
+  # 依赖 stroke_splitter.py 生成的 region_info.json（含 medians 字段）
+  # 约束：① 中心线覆盖  ② 端点锚定
+  medians_guided_skeleton:
+    use: False             # 是否启用（推荐与 mask_init.stroke_select 配合使用）
+    weight: 20.0           # 总权重（建议 10-40）
+    centerline_weight: 1.0   # 中心线填充约束的子权重
+    endpoint_weight: 1.5     # 端点锚定约束的子权重（建议 > centerline_weight）
+    sigma: 8.0             # 中心线高斯扩散半径（像素），越大约束越宽容
+    endpoint_sigma: 6.0    # 端点锚定高斯半径（建议 < sigma）
+    endpoint_weight_multiplier: 3.0  # 端点区域的额外权重倍数（越大端点锚定越强）
+    strokes_dir: ~         # 若为空则自动从 mask_init.stroke_select.strokes_dir 读取
+    stroke_indices: ~      # 若为空则自动从 mask_init.stroke_select.strokes 读取
+
+  # ========== 骨架-分支保持loss（防止笔画被拉断） ==========
+  skeleton_branch_preservation:
+    use: False  # 是否启用骨架-分支保持约束
+    weight: 15.0  # 总权重（建议10-30）
+    branch_loss_weight: 2.0  # 分支区域相对骨架的增强权重（建议1.5-3.0）
+    skeleton_weight_decay: 0.05  # 骨架权重衰减（越小覆盖越广）
+    skeleton_dilation: 3  # 骨架保护带膨胀核大小
+    branch_dilation: 5  # 分支保护带膨胀核大小
+    branch_min_neighbors: 3  # 判定分支点的最小邻域连接数
+  
+  # ========== 控制点位置约束（微观层面） ==========
+  use_control_point: True  # 是否启用控制点位置约束
+  control_point_weight: 0.5  # 控制点loss权重（建议0.3-1.0）
+  # 惩罚类型:
+  #   - 'soft': 软惩罚，距离mask越远惩罚越大（推荐）
+  #   - 'hard': 硬惩罚，在外面=1，在里面=0
+  #   - 'boundary': 边界吸引，鼓励点靠近mask边界
+  penalty_type: 'soft'
+  
+  # ========== 形状loss（宏观层面） ==========
+  use_shape_loss: True  # 是否启用形状loss
+  shape_loss_type: 'sdf'  # 形状loss类型
+  #   - 'sdf': 【推荐】基于SDF（Signed Distance Field）的loss，最准确！
+  #   - 'dice': Dice loss
+  #   - 'dice_plus': Dice + 外溢惩罚
+  #   - 'iou': IoU loss
+  #   - 'bce': Binary Cross Entropy
+  shape_loss_weight: 20.0  # 形状loss权重（建议10-50）
+  outside_constraint_strength: 2.0  # SDF loss外部约束强度（越大越严格，建议1.0-5.0，处理外溢问题时可以增大到3.0-5.0）
+  
+  # ========== 外溢惩罚loss（专门处理外溢问题） ==========
+  use_overflow_penalty: True  # 是否启用外溢惩罚（强烈推荐！）
+  overflow_penalty_weight: 50.0  # 外溢惩罚权重（建议30-100，越大越严格）
+  overflow_penalty_strength: 1.0  # 惩罚强度（1.0=标准，>1.0=更强，<1.0=更弱）
+  
+  # ========== 颜色对比loss（让mask内部颜色深，外部颜色浅，便于观察） ==========
+  use_color_contrast: True  # 是否启用颜色对比（便于观察mask效果）
+  color_contrast_weight: 20  # 颜色对比loss权重（建议5-20）
+  target_inside_brightness: 0.1  # mask内部目标亮度（0-1，越小越深，建议0.1-0.3）
+  target_outside_brightness: 0.95  # mask外部目标亮度（0-1，越大越浅，建议0.8-0.95）
+  
+  # ========== 通用参数 ==========
+  invert: False  # 是否反转掩码
+  smooth: 1e-6  # 防止除零的平滑项
+  
+  # ========== 退火策略（可选） ==========
+  use_annealing: False  # 是否启用退火
+  anneal_start: 0  # 开始退火的step
+  anneal_end: 1000  # 结束退火的step
+  anneal_ratio: 0.5  # 退火后的权重比例
+
+path_reinit: # reinitializing paths
+  use: True
+  freq: 100 # every n iterations
+  stop_step: 1000 # for VPSD fine-tuning
+  opacity_threshold: 0.05
+  area_threshold: 64
+
+# lr and optim
+vpsd_stage_optim:
+  point: 1
+  width: 0.1
+  color: 0.01
+  bg: 0.01
+  lr_schedule: True # use lr_scheduler
+  optim:
+    name: 'adam'
+    betas: [ 0.9, 0.9 ]
+    eps: 1e-6
+  schedule:
+    name: 'cosine'
+    warmup_steps: 10
+    warmup_start_lr: 0.02
+    warmup_end_lr: 0.9
+    cosine_end_lr: 0.4
+
+# stable diffusion in VPSD stage
+vpsd_model_cfg:
+  model_id: ${oc.env:GLYPHTUNE_MODEL,./checkpoints/sd21b}
+  ldm_speed_up: False
+  enable_xformers: True
+  gradient_checkpoint: False
+  cpu_offload: True
+  num_inference_steps: 100
+  guidance_scale: 7.5 # sdxl default 5.0
+  lora_path: ~
+
+# VPSD setting
+vpsd:
+  use: True
+  type: 'vpsd'
+  n_particle: 1 # 4, 8, 16
+  vsd_n_particle: 8 # the batch size of particles
+  particle_aug: False # do data enhancement for the input particles
+  num_iter: 2000 # total iterations
+  guidance_scale: 7.5 # CFG value
+  grad_scale: 1.0 # increase or decrease the gradient
+  grad_clip_val: ~ # eg: 10, clip the gradient of VPSD
+  t_range: [ 0.02, 0.98 ]
+  # 'randint': random time steps, this may have a more authentic style.
+  # 'max_0.5_900': annealing from 0.98 to 0.5 after 900 steps, this may have a more colorful results.
+  t_schedule: 'max_0.5_1500' # or 'randint'
+  # phi model config
+  phi_single: False # if False new an unet model to estimate noise
+  phi_model: 'lora' # 'lora', 'unet_simple'
+  use_attn_scale: ${x.vpsd.phi_single} # use lora_attn_scale or not
+  lora_attn_scale: 1.0 # the scale of the attn based lora layer
+  phi_guidance_scale: 1.0
+  phi_t: False # different t for phi fine-tuning
+  phi_update_step: 1 # enable multi-update phi model or not
+  phi_lr: 0.0001 # learning rate of phi model
+  phi_scheduler: 'ddim'
+  phi_n_particle: 2 # the batch size of phi_model
+  # ReFL config
+  phi_ReFL: False # enable reward feed back learning
+  n_phi_sample: 1 # number of samples used in ReFL
+  phi_sample_step: 200 # the phi log step
+  phi_infer_step: 50 # the phi num_inference_steps
+  # phi model optim
+  phi_optim:
+    name: 'adamw'
+    betas: [ 0.9, 0.999 ]
+    eps: 1e-8
+    weight_decay: ~ # 1e-5
+  # phi model lr learning schedule
+  phi_schedule:
+    use: False
+    name: 'cosine'
+    warmup_steps: 50
+    warmup_start_lr: 0.00001
+    warmup_end_lr: 0.0001
+    total_step: 800
+    cosine_end_lr: 0.0001
+
+# reward model
+reward_path: './checkpoint/ImageReward'
+
+# xing loss for closed-form paths
+xing_loss:
+  use: False
+  weight: 0.01
+
+# ==================== 区域Attention控制配置（多字母生成） ====================
+# 用于多字母生成：让特定区域对特定token的attention更强
+# 例如：K区域对"tree"的attention增强，O区域对"sun"的attention增强
+# 
+# 使用方法：
+#   1. 设置 region_attention.use=True
+#   2. 配置各区域的mask和tokens
+#   3. prompt中需要包含各区域的关键词
+#
+# 示例prompt: "letter K made of green trees, letter O made of bright sun"
+region_attention:
+  use: False  # 是否启用区域attention控制
+  attn_res: 16  # attention map分辨率（通常16或32）
+  
+  # 区域配置列表
+  # 每个区域需要配置：name, mask_path, tokens, weight
+  regions: []
+  # 示例配置：
+  # regions:
+  #   - name: "K"
+  #     mask_path: "./masks/letter_K.png"
+  #     tokens: ["tree", "forest", "green", "nature"]
+  #     weight: 2.5
+  #   - name: "O"
+  #     mask_path: "./masks/letter_O.png"
+  #     tokens: ["sun", "fire", "flame", "orange"]
+  #     weight: 2.5
+
+# ==================== 多区域形状约束配置（双/多字母艺术字体） ====================
+# 用于双/多字母艺术字体生成：为每个字母区域单独应用形状约束
+# 
+# 核心优势：
+#   1. 每个字母有独立的形状约束，防止字母形状模糊
+#   2. 控制点只能在对应字母区域内移动
+#   3. 解决"r是鸟,l是树但看不出r和l"的问题
+#
+# 使用方法：
+#   1. 设置 multi_region_constraint.use=True
+#   2. 使用 extract_region_masks.py 从双字母mask提取各字母区域
+#   3. 配置各区域的mask路径和权重
+#
+# 示例：rl双字母 -> "r区域是啄木鸟, l区域是树"
+multi_region_constraint:
+  use: False  # 是否启用多区域形状约束
+  
+  # 形状loss配置
+  use_shape_loss: True  # 是否启用多区域形状loss
+  shape_weight: 30.0  # 多区域形状loss权重（建议20-50）
+  
+  # 控制点约束配置
+  use_control_point: True  # 是否启用多区域控制点约束
+  control_point_weight: 1.0  # 控制点约束权重（建议0.5-2.0）
+  
+  # 区域配置列表
+  regions: []
+  # 示例配置（rl双字母）：
+  # regions:
+  #   - name: "r"
+  #     mask_path: "./masks/rl_regions/region_r.png"
+  #     weight: 1.0  # 该区域的约束权重
+  #     invert: False
+  #   - name: "l"
+  #     mask_path: "./masks/rl_regions/region_l.png"
+  #     weight: 1.0
+  #     invert: False
+
+# Independent additive guidance; existing objectives are never switched by it.
+global_sds:
+  use: False
+  weight: 0.5
+  warmup: 150
+  share_t: True
+  ink_prompt_suffix: True
+  log_every: 100
+  scene:
+    use: True
+    weight: 1.0
+    prompt: null
+  local:
+    use: False
+    weight: 1.0
+    regions: []
+    context_ratio: 0.25
+    min_crop: 128
+    mask_dilation_px: 10
+    ink_width_boost: 4.0
+    grad_norm: none
+    context: none

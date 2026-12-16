@@ -1,0 +1,51 @@
+defaults:
+  - ink
+  - _self_
+
+num_paths: 160
+
+mask_init:
+  use: true
+  method: hierarchical
+  stroke_select:
+    use: true
+    strokes_dir: examples/da
+    strokes: [2, 3]
+    negative_space_repulsion:
+      use: true
+      visualize: false
+
+mask_shape_loss:
+  medians_guided_skeleton:
+    use: true
+  skeleton_branch_preservation:
+    use: true
+    weight: 18.0
+    branch_loss_weight: 2.5
+
+sive_model_cfg:
+  cpu_offload: false
+
+vpsd_model_cfg:
+  cpu_offload: false
+  enable_xformers: false
+
+vpsd:
+  num_iter: 1000
+  vsd_n_particle: 1
+  phi_n_particle: 1
+
+global_sds:
+  use: true
+  log_every: 50
+  scene:
+    prompt: A wheat stalk on the left and a fern frond on the right
+  local:
+    use: true
+    regions:
+      - name: wheat
+        prompt: A curved wheat stalk with clustered grains
+        mask_path: ${x.mask_init.stroke_select.strokes_dir}/region_stroke_2.png
+      - name: fern
+        prompt: A curved fern frond with leaflets
+        mask_path: ${x.mask_init.stroke_select.strokes_dir}/region_stroke_3.png

@@ -1,0 +1,92 @@
+#-----------------#
+#  Global Config  #
+#-----------------#
+
+# common args
+prompt: ${oc.select:x.global_sds.scene.prompt,null}
+character: ~   # 快捷模式：目标汉字（与 scene 配合可自动生成 prompt）
+scene: ~       # 快捷模式：场景描述（与 character 配合可自动生成 prompt）
+prompt_lang: auto  # auto/zh/en；建议 SD2.x 英文模型使用 en
+token_ind: 1 # the index of text prompt, from 1
+
+# 情感驱动的Prompt扩展（可选）
+# API key 通过环境变量 DASHSCOPE_API_KEY 设置，不在此处填写
+# 用法示例:
+#   旧写法: python svgdreamer.py x=iconography prompt="刀" emotion.use=True emotion.type="恐怖"
+#   快捷写法（最简，只输入汉字+场景）:
+#   python svgdreamer.py x=iconography character="射" scene="踢球射门"
+#   推荐写法（无需手动prompt）:
+#   python svgdreamer.py x=iconography emotion.use=True emotion.character="射" emotion.scene="踢球射门"
+emotion:
+  use: False
+  scene: ~       # 推荐字段：场景描述，如 "踢球射门"、"冲浪"
+  type: ~        # 兼容旧字段，语义同 scene
+  character: ~   # 目标汉字；启用 emotion.use 时建议必填（可不填 prompt）
+  lang: ~        # 可选：输出语言 auto/zh/en；为空时回退到 prompt_lang
+
+  # ===== phi 情感解耦（affect_only 模式）=====
+  # 思路：预训练 unet 用内容 prompt 管"画什么"，phi(LoRA) 用情感 prompt 管"什么情绪"
+  #       VPSD 梯度 grad = w·(eps_unet(y_c) - eps_phi(y_a)) 在保内容的同时把 SVG 推向目标情感
+  # 用法示例:
+  #   python svgdreamer.py x=iconography prompt="A person surfing on a surfboard" \
+  #     emotion.affect_phi=True emotion.label="孤独"
+  affect_phi: False        # 是否启用 phi 情感解耦（关闭时完全等价于原 baseline）
+  label: ~                 # 情感标签，从内置词典取氛围短语，如 "快乐"/"孤独"/"悲伤"
+  affect_prompt: ~         # 手动指定情感氛围 prompt（英文短语），优先级高于 label 词典
+  content_prompt: ~        # 手动指定内容 prompt，为空时回退到主 prompt / 场景扩展结果
+  affect_warmup_steps: 0   # 前 N 步 phi 仍用内容 prompt（先稳定字形内容），之后再切到情感 prompt
+  # ===== 显式情感引导项（推荐，强且可调）=====
+  # grad += λ_a · ( eps_unet(y_a) − eps_unet(y_c) )，由冻结UNet的条件差提供纯情感方向，可被 λ_a 直接放大
+  # affect_scale=0：沿用旧的弱 phi 解耦（向后兼容）；>0：启用强情感项（建议 2~8，过大可能破坏字形）
+  affect_scale: 0.0
+neg_prompt: "nsfw, lowres, (bad), text, error, fewer, extra, missing, worst quality, jpeg artifacts, low quality, watermark, unfinished, displeasing, oldest, early, chromatic aberration, signature, extra digits, artistic error, username, scan"
+skip_sive: True # optimize from scratch without SIVE init
+
+# Accelerate config
+state:
+  cpu: False # use cpu
+  mprec: 'fp16' # mixed precision, choices: 'no', 'fp16', 'bf16'
+
+# Diffusers config
+diffuser:
+  download: False # Set this variable to True the first time it runs
+  force_download: False
+  resume_download: False
+
+# PyDiffVG config
+diffvg:
+  print_timing: False
+
+# reproduction
+seed: 42
+# multi-run
+multirun: False
+srange: ~ # seed range, example: [100, 100]
+
+# log
+exp_name: ${exp_from_strokes_dir:${oc.select:x.mask_init.stroke_select.strokes_dir,''},${oc.select:hydra.runtime.choices.x,unnamed}}
+result_path: './logs/${exp_name}'
+save_step: 50
+
+# visual rendering process
+mv: False # make video
+framefreq: 5 # save the image interval
+framerate: 24 # by adjusting the frame rate, you can control the playback speed of the output video
+
+# hydra setting
+hydra:
+  job:
+    chdir: False
+  help:
+    # app name, override to match the name your app is known by
+    app_name: 'GlyphTune'
+  run:
+    # output directory for normal runs
+    # warning: make sure that the L53-55 of './libs/model_state.py' and 'dir' are modified together
+    dir: ./${result_path}/SVGDreamer-${now:%Y-%m-%d_%H-%M-%S}
+
+# default settings
+defaults:
+  - _self_
+  - x: ~
+  - override hydra/job_logging: disabled # Outputs only to stdout (no log file)
